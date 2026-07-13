@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS sync_state (
     file_sha256 TEXT,
     transcoded_sha256 TEXT,
     position INTEGER NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 0,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    channels TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (spotify_track_id, mapping_name)
 );
 
@@ -40,6 +44,26 @@ class StateDB:
         self._conn = sqlite3.connect(str(self._path))
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self._migrate_schema()
+
+    def _migrate_schema(self) -> None:
+        """Add transcode metadata columns to databases created before v0.3."""
+        columns = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(sync_state)").fetchall()
+        }
+        additions = {
+            "duration": "INTEGER NOT NULL DEFAULT 0",
+            "file_size": "INTEGER NOT NULL DEFAULT 0",
+            "channels": "TEXT NOT NULL DEFAULT ''",
+            "format": "TEXT NOT NULL DEFAULT ''",
+        }
+        for name, definition in additions.items():
+            if name not in columns:
+                self._conn.execute(
+                    f"ALTER TABLE sync_state ADD COLUMN {name} {definition}"
+                )
+        self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -88,6 +112,27 @@ class StateDB:
         ).fetchone()
         return row["transcoded_sha256"] if row else None
 
+    def get_track_info(self, track_id: str, mapping_name: str) -> dict | None:
+        row = self._conn.execute(
+            """SELECT * FROM sync_state
+               WHERE spotify_track_id = ? AND mapping_name = ?""",
+            (track_id, mapping_name),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_track_info_any(self, track_id: str) -> dict | None:
+        """Return reusable audio only when all device manifest metadata is present."""
+        row = self._conn.execute(
+            """SELECT * FROM sync_state
+               WHERE spotify_track_id = ?
+                 AND transcoded_sha256 IS NOT NULL
+                 AND duration > 0 AND file_size > 0
+                 AND channels != '' AND format != ''
+               LIMIT 1""",
+            (track_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
     def get_all_tracks(self, mapping_name: str) -> list[dict]:
         rows = self._conn.execute(
             "SELECT * FROM sync_state WHERE mapping_name = ? ORDER BY position",
@@ -102,16 +147,28 @@ class StateDB:
         position: int,
         transcoded_sha256: str,
         file_sha256: str | None = None,
+        duration: int = 0,
+        file_size: int = 0,
+        channels: str = "",
+        format: str = "",
     ) -> None:
         self._conn.execute(
             """INSERT INTO sync_state
-               (spotify_track_id, mapping_name, position, transcoded_sha256, file_sha256)
-               VALUES (?, ?, ?, ?, ?)
+               (spotify_track_id, mapping_name, position, transcoded_sha256, file_sha256,
+                duration, file_size, channels, format)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(spotify_track_id, mapping_name) DO UPDATE SET
                  position = excluded.position,
                  transcoded_sha256 = excluded.transcoded_sha256,
-                 file_sha256 = COALESCE(excluded.file_sha256, sync_state.file_sha256)""",
-            (track_id, mapping_name, position, transcoded_sha256, file_sha256),
+                 file_sha256 = COALESCE(excluded.file_sha256, sync_state.file_sha256),
+                 duration = excluded.duration,
+                 file_size = excluded.file_size,
+                 channels = excluded.channels,
+                 format = excluded.format""",
+            (
+                track_id, mapping_name, position, transcoded_sha256, file_sha256,
+                duration, file_size, channels, format,
+            ),
         )
         self._conn.commit()
 

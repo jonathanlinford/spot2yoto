@@ -41,6 +41,13 @@ class TestSpotifyUrlRe:
 
 
 class TestComputeDiff:
+    @staticmethod
+    def _store_complete(db: StateDB, track_id: str, position: int) -> None:
+        db.upsert_track(
+            track_id, "card-1", position, "sha", duration=60,
+            file_size=1000, channels="stereo", format="aac",
+        )
+
     def test_all_new(self, db: StateDB, sample_tracks: list[SpotifyTrack]):
         diff = compute_diff(sample_tracks, db, "card-1")
         assert len(diff.new_tracks) == 3
@@ -49,14 +56,14 @@ class TestComputeDiff:
 
     def test_no_changes(self, db: StateDB, sample_tracks: list[SpotifyTrack]):
         for t in sample_tracks:
-            db.upsert_track(t.track_id, "card-1", t.position, "sha")
+            self._store_complete(db, t.track_id, t.position)
         diff = compute_diff(sample_tracks, db, "card-1")
         assert diff.new_tracks == []
         assert diff.removed_track_ids == []
 
     def test_removals(self, db: StateDB, sample_tracks: list[SpotifyTrack]):
         for t in sample_tracks:
-            db.upsert_track(t.track_id, "card-1", t.position, "sha")
+            self._store_complete(db, t.track_id, t.position)
         # Only keep first track
         current = [sample_tracks[0]]
         diff = compute_diff(current, db, "card-1")
@@ -64,11 +71,18 @@ class TestComputeDiff:
         assert set(diff.removed_track_ids) == {"t2", "t3"}
 
     def test_additions_and_removals(self, db: StateDB, sample_tracks: list[SpotifyTrack]):
-        db.upsert_track("t1", "card-1", 0, "sha")
-        db.upsert_track("old", "card-1", 1, "sha")
+        self._store_complete(db, "t1", 0)
+        self._store_complete(db, "old", 1)
         diff = compute_diff(sample_tracks, db, "card-1")
         assert {t.track_id for t in diff.new_tracks} == {"t2", "t3"}
         assert diff.removed_track_ids == ["old"]
+
+    def test_incomplete_legacy_metadata_is_refreshed(
+        self, db: StateDB, sample_tracks: list[SpotifyTrack]
+    ):
+        db.upsert_track(sample_tracks[0].track_id, "card-1", 0, "old-sha")
+        diff = compute_diff(sample_tracks[:1], db, "card-1")
+        assert diff.new_tracks == sample_tracks[:1]
 
 
 class TestDiscoverMappings:

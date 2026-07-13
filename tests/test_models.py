@@ -108,7 +108,7 @@ class TestYotoModels:
         assert r.channels == "stereo"
 
     def test_chapter_defaults(self):
-        ch = YotoChapter(title="Ch1", transcoded_sha256="sha")
+        ch = YotoChapter(title="Ch1", transcoded_sha256="sha", format="aac")
         assert ch.icon_media_id == ""
 
     def test_content_payload(self):

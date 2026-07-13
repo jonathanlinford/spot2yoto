@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import mimetypes
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -172,7 +173,7 @@ class YotoClient:
         resp = httpx.put(
             upload_url,
             content=content,
-            headers={"Content-Type": "audio/mpeg"},
+            headers={"Content-Type": _audio_content_type(file_path)},
             timeout=120.0,
         )
         if resp.status_code not in (200, 201):
@@ -213,12 +214,22 @@ class YotoClient:
             transcode = data.get("transcode", data)
             sha = transcode.get("transcodedSha256")
             if sha:
+                info = transcode.get("transcodedInfo", {})
+                required = ("duration", "fileSize", "channels", "format")
+                missing = [name for name in required if info.get(name) in (None, "")]
+                if missing:
+                    raise TranscodeError(
+                        "Yoto transcode completed without required media metadata: "
+                        + ", ".join(missing),
+                        status_code=None,
+                    )
                 return YotoTranscodeResult(
                     upload_id=upload_id,
                     transcoded_sha256=sha,
-                    duration=transcode.get("transcodedInfo", {}).get("duration", 0),
-                    file_size=transcode.get("transcodedInfo", {}).get("fileSize", 0),
-                    channels=transcode.get("transcodedInfo", {}).get("channels", "stereo"),
+                    duration=info.get("duration", 0),
+                    file_size=info.get("fileSize", 0),
+                    channels=_normalise_channels(info.get("channels", "stereo")),
+                    format=info.get("format", ""),
                 )
             time.sleep(interval)
         raise TranscodeError(
@@ -298,8 +309,36 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _audio_content_type(path: Path) -> str:
+    """Return the source file MIME type required by Yoto's upload endpoint."""
+    audio_types = {
+        ".aac": "audio/aac",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
+        ".mp3": "audio/mpeg",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/opus",
+        ".wav": "audio/wav",
+    }
+    if path.suffix.lower() in audio_types:
+        return audio_types[path.suffix.lower()]
+    guessed, _ = mimetypes.guess_type(path.name)
+    return guessed or "application/octet-stream"
+
+
+def _normalise_channels(value: object) -> str:
+    """Normalise old numeric transcode responses to Yoto's manifest schema."""
+    if value in (1, "1", "mono"):
+        return "mono"
+    if value in (2, "2", "stereo"):
+        return "stereo"
+    return str(value)
+
+
 def _build_content_body(payload: YotoContentPayload) -> dict:
     chapters = []
+    total_duration = 0
+    total_file_size = 0
     for i, ch in enumerate(payload.chapters):
         key = str(i + 1).zfill(2)
         track = {
@@ -309,7 +348,7 @@ def _build_content_body(payload: YotoContentPayload) -> dict:
             "duration": ch.duration,
             "fileSize": ch.file_size,
             "channels": ch.channels,
-            "format": "aac",
+            "format": ch.format,
             "type": "audio",
             "overlayLabel": key,
         }
@@ -318,6 +357,7 @@ def _build_content_body(payload: YotoContentPayload) -> dict:
             "title": ch.title,
             "overlayLabel": key,
             "duration": ch.duration,
+            "fileSize": ch.file_size,
             "tracks": [track],
         }
         if ch.icon_media_id:
@@ -325,15 +365,26 @@ def _build_content_body(payload: YotoContentPayload) -> dict:
             track["display"] = {"icon16x16": icon_ref}
             chapter_entry["display"] = {"icon16x16": icon_ref}
         chapters.append(chapter_entry)
+        total_duration += ch.duration
+        total_file_size += ch.file_size
     body: dict = {
         "title": payload.title,
-        "content": {"chapters": chapters},
+        "content": {
+            "chapters": chapters,
+            "config": {"autoadvance": "next"},
+            "playbackType": "linear",
+        },
     }
-    metadata: dict = {}
+    metadata: dict = {
+        "media": {
+            "duration": total_duration,
+            "fileSize": total_file_size,
+            "readableFileSize": round(total_file_size / 1024 / 1024, 1),
+        }
+    }
     if payload.description:
         metadata["description"] = payload.description
     if payload.cover_image_url:
         metadata["cover"] = {"imageL": payload.cover_image_url}
-    if metadata:
-        body["metadata"] = metadata
+    body["metadata"] = metadata
     return body

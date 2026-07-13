@@ -63,21 +63,24 @@ Creating custom Yoto players used to be a massive pain — manually downloading 
 
 ## Quick Start
 
+The included `./spot2yoto` command keeps the Docker details out of the normal
+workflow. Docker builds the image automatically the first time you use it.
+
 ```bash
 # 1. Create config
-docker compose run --rm spot2yoto config init
+./spot2yoto config init
 # Edit ~/.config/spot2yoto/config.yaml with your Yoto and Spotify credentials (see setup sections below)
 
 # 2. Authenticate
-docker compose run --rm spot2yoto auth yoto       # Prints a URL to visit for Yoto device code auth
-docker compose run --rm spot2yoto auth spotify     # Opens browser for Spotify OAuth
+./spot2yoto auth yoto       # Prints a URL to visit for Yoto device code auth
+./spot2yoto auth spotify    # Prints the Spotify OAuth URL
 
 # 3. Set up a card
 # Go to the Yoto app, edit a MYO card's description, paste one or more Spotify playlist URLs
 
 # 4. Sync
-docker compose run --rm spot2yoto sync --dry-run   # Preview what will happen
-docker compose run --rm spot2yoto sync              # Download and upload tracks
+./spot2yoto sync --dry-run   # Preview what will happen
+./spot2yoto sync             # Download, upload, and update cards
 ```
 
 ## Commands
@@ -97,12 +100,14 @@ docker compose run --rm spot2yoto sync              # Download and upload tracks
 | `status` | Show sync history |
 | `config init` | Create default config file |
 
-All commands are run via Docker:
+Common commands:
 
 ```bash
-docker compose run --rm spot2yoto <command>        # standard
-docker compose run --rm spot2yoto -v <command>     # verbose
-docker compose run --rm spot2yoto -q <command>     # quiet
+./spot2yoto cards list
+./spot2yoto -v sync
+./spot2yoto build            # rebuild after changing code or dependencies
+./spot2yoto test             # rebuild and run the full test suite
+./spot2yoto shell            # open a shell in the development image
 ```
 
 ## How Mapping Works
@@ -131,12 +136,16 @@ Six layers prevent unnecessary work:
 ## Scheduled Sync
 
 ```cron
-0 2 * * * cd /path/to/spot2yoto && docker compose run --rm spot2yoto -q sync
+0 2 * * * cd /path/to/spot2yoto && ./spot2yoto -q sync
 ```
 
 ## Docker Details
 
-The `docker-compose.yaml` pulls from `ghcr.io/jonathanlinford/spot2yoto:latest`. Config is mounted from `~/.config/spot2yoto/` so it's shared between containers. State and download cache use Docker volumes.
+Compose builds one local image. Config and tokens are mounted from
+`~/.config/spot2yoto/`; state and downloaded audio remain in named volumes, so
+rebuilding or removing a temporary container does not lose anything. The
+`./spot2yoto` wrapper is only a small shortcut around Compose and can be read or
+changed without learning another tool.
 
 ```yaml
 volumes:
@@ -203,8 +212,7 @@ sync:
 Tests run inside Docker. A pre-commit hook runs them automatically before each commit.
 
 ```bash
-docker build --build-arg SETUPTOOLS_SCM_PRETEND_VERSION=0.1.0 -t spot2yoto-test .
-docker run --rm --entrypoint "uv" spot2yoto-test run pytest -v
+./spot2yoto test
 ```
 
 ## Versioning
@@ -219,10 +227,7 @@ The CI workflow (`.github/workflows/release.yml`) builds and pushes multi-platfo
 
 ## Local Development
 
-If you'd rather run without Docker:
-
-```bash
-# Requires Python 3.11+ with uv and ffmpeg installed
-uv sync
-uv run spot2yoto sync
-```
+Edit files normally, then run `./spot2yoto test`. The development image includes
+Python, uv, ffmpeg, yt-dlp, and its JavaScript runtime, so the host only needs
+Docker. Rebuilds reuse Docker's dependency layers when `pyproject.toml` and
+`uv.lock` have not changed.

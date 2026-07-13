@@ -14,6 +14,8 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 COPY pyproject.toml .python-version README.md uv.lock ./
+RUN uv sync --frozen --no-install-project
+
 COPY src/ src/
 COPY tests/ tests/
 

@@ -55,6 +55,18 @@ class TestSyncState:
     def test_get_track_sha_any_missing(self, db: StateDB):
         assert db.get_track_sha_any("nope") is None
 
+    def test_reusable_track_requires_complete_transcode_metadata(self, db: StateDB):
+        db.upsert_track("old", "card-1", 0, "sha-old")
+        assert db.get_track_info_any("old") is None
+
+        db.upsert_track(
+            "new", "card-1", 1, "sha-new", duration=60, file_size=1000,
+            channels="stereo", format="aac",
+        )
+        info = db.get_track_info_any("new")
+        assert info is not None
+        assert info["format"] == "aac"
+
     def test_get_all_tracks(self, db: StateDB):
         db.upsert_track("t1", "card-1", 0, "sha-1")
         db.upsert_track("t2", "card-1", 1, "sha-2")

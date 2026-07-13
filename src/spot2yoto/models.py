@@ -91,6 +91,7 @@ class YotoTranscodeResult(BaseModel):
     duration: int = 0  # seconds
     file_size: int = 0
     channels: str = "stereo"
+    format: str = ""
 
 
 class YotoChapter(BaseModel):
@@ -99,6 +100,7 @@ class YotoChapter(BaseModel):
     duration: int = 0  # seconds
     file_size: int = 0
     channels: str = "stereo"
+    format: str
     icon_media_id: str = ""  # 16x16 display icon for Yoto player
 
 

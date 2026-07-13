@@ -24,6 +24,7 @@ from spot2yoto.ui import SyncStats
 from spot2yoto.yoto_client import YotoClient, file_sha256
 
 SPOTIFY_URL_RE = re.compile(r"https://open\.spotify\.com/playlist/[a-zA-Z0-9]+[^\s]*")
+MANIFEST_VERSION = "2"
 
 
 @dataclass
@@ -77,7 +78,15 @@ def compute_diff(
     db: StateDB,
     mapping_name: str,
 ) -> TrackDiff:
-    existing = {r["spotify_track_id"] for r in db.get_all_tracks(mapping_name)}
+    existing = {
+        r["spotify_track_id"]
+        for r in db.get_all_tracks(mapping_name)
+        if r["transcoded_sha256"]
+        and r["duration"] > 0
+        and r["file_size"] > 0
+        and r["channels"]
+        and r["format"]
+    }
     current_ids = {t.track_id for t in all_tracks}
 
     new_tracks = [t for t in all_tracks if t.track_id not in existing]
@@ -121,7 +130,11 @@ def _fetch_and_merge_playlists(
     for i, track in enumerate(all_tracks):
         track.position = i
 
-    composite_snapshot = "|".join(sorted(snapshot_parts))
+    # Include our manifest version so upgrades that change device playback
+    # metadata automatically rebuild otherwise-unchanged cards once.
+    composite_snapshot = f"manifest-{MANIFEST_VERSION}|" + "|".join(
+        sorted(snapshot_parts)
+    )
 
     if verbose:
         ui.dim(f"  Playlists: {len(urls)}, Tracks: {len(all_tracks)} (deduped)")
@@ -144,15 +157,20 @@ def _download_and_upload_new_tracks(
 
     for track in diff.new_tracks:
         # Cross-card dedup: reuse transcoded_sha256 if track was already uploaded for another card
-        existing_sha = db.get_track_sha_any(track.track_id)
-        if existing_sha:
+        existing = db.get_track_info_any(track.track_id)
+        if existing:
             if verbose:
                 ui.status(f"  Reusing upload for: {track.artist} - {track.name}", "reuse")
             db.upsert_track(
                 track_id=track.track_id,
                 mapping_name=card_id,
                 position=track.position,
-                transcoded_sha256=existing_sha,
+                transcoded_sha256=existing["transcoded_sha256"],
+                file_sha256=existing["file_sha256"],
+                duration=existing["duration"],
+                file_size=existing["file_size"],
+                channels=existing["channels"],
+                format=existing["format"],
             )
             if stats:
                 stats.reused += 1
@@ -195,6 +213,10 @@ def _download_and_upload_new_tracks(
             position=track.position,
             transcoded_sha256=result.transcoded_sha256,
             file_sha256=sha,
+            duration=result.duration,
+            file_size=result.file_size,
+            channels=result.channels,
+            format=result.format,
         )
 
 
@@ -265,17 +287,30 @@ def _build_and_update_card(
     """Build chapters and update card content. Returns True on success."""
     chapters: list[YotoChapter] = []
     for track in diff.all_tracks:
-        sha = db.get_track_sha(track.track_id, card.card_id)
-        if not sha:
+        info = db.get_track_info(track.track_id, card.card_id)
+        if (
+            not info
+            or not info["transcoded_sha256"]
+            or info["duration"] <= 0
+            or info["file_size"] <= 0
+            or not info["channels"]
+            or not info["format"]
+        ):
             if verbose:
-                ui.warning(f"  Warning: no SHA for {track.name}, skipping from card")
+                ui.warning(
+                    f"  Warning: incomplete Yoto media data for {track.name}, "
+                    "skipping from card"
+                )
             continue
         primary_artist = track.artist.split(",")[0].strip()
         chapters.append(
             YotoChapter(
                 title=f"{track.name} - {primary_artist}",
-                transcoded_sha256=sha,
-                duration=track.duration_ms // 1000,
+                transcoded_sha256=info["transcoded_sha256"],
+                duration=info["duration"],
+                file_size=info["file_size"],
+                channels=info["channels"],
+                format=info["format"],
                 icon_media_id=track_icons.get(track.track_id, ""),
             )
         )

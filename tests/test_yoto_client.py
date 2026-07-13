@@ -16,7 +16,12 @@ from spot2yoto.models import (
     YotoChapter,
     YotoContentPayload,
 )
-from spot2yoto.yoto_client import YotoClient, _build_content_body, file_sha256
+from spot2yoto.yoto_client import (
+    YotoClient,
+    _audio_content_type,
+    _build_content_body,
+    file_sha256,
+)
 
 
 class TestFileSha256:
@@ -37,7 +42,10 @@ class TestBuildContentBody:
             card_id="c1",
             title="My Card",
             chapters=[
-                YotoChapter(title="Ch1", transcoded_sha256="sha1", duration=60),
+                YotoChapter(
+                    title="Ch1", transcoded_sha256="sha1", duration=60,
+                    file_size=1_048_576, format="aac",
+                ),
             ],
         )
         body = _build_content_body(payload)
@@ -47,10 +55,19 @@ class TestBuildContentBody:
         assert ch["key"] == "01"
         assert ch["title"] == "Ch1"
         assert ch["tracks"][0]["trackUrl"] == "yoto:#sha1"
+        assert ch["tracks"][0]["format"] == "aac"
+        assert ch["fileSize"] == 1_048_576
+        assert body["content"]["playbackType"] == "linear"
+        assert body["content"]["config"]["autoadvance"] == "next"
+        assert body["metadata"]["media"] == {
+            "duration": 60,
+            "fileSize": 1_048_576,
+            "readableFileSize": 1.0,
+        }
 
     def test_multiple_chapters(self):
         chapters = [
-            YotoChapter(title=f"Ch{i}", transcoded_sha256=f"sha{i}")
+            YotoChapter(title=f"Ch{i}", transcoded_sha256=f"sha{i}", format="aac")
             for i in range(3)
         ]
         payload = YotoContentPayload(
@@ -64,7 +81,7 @@ class TestBuildContentBody:
         payload = YotoContentPayload(
             card_id="c1",
             title="T",
-            chapters=[YotoChapter(title="Ch", transcoded_sha256="s")],
+            chapters=[YotoChapter(title="Ch", transcoded_sha256="s", format="aac")],
             cover_image_url="https://img.com/cover.jpg",
             description="My playlist desc",
         )
@@ -72,27 +89,38 @@ class TestBuildContentBody:
         assert body["metadata"]["cover"]["imageL"] == "https://img.com/cover.jpg"
         assert body["metadata"]["description"] == "My playlist desc"
 
-    def test_no_metadata_when_empty(self):
+    def test_media_metadata_is_always_present(self):
         payload = YotoContentPayload(
             card_id="c1",
             title="T",
-            chapters=[YotoChapter(title="Ch", transcoded_sha256="s")],
+            chapters=[YotoChapter(title="Ch", transcoded_sha256="s", format="aac")],
         )
         body = _build_content_body(payload)
-        assert "metadata" not in body
+        assert body["metadata"]["media"]["duration"] == 0
 
     def test_icon_media_id(self):
         payload = YotoContentPayload(
             card_id="c1",
             title="T",
             chapters=[
-                YotoChapter(title="Ch", transcoded_sha256="s", icon_media_id="icon-123"),
+                YotoChapter(
+                    title="Ch", transcoded_sha256="s", icon_media_id="icon-123",
+                    format="aac",
+                ),
             ],
         )
         body = _build_content_body(payload)
         ch = body["content"]["chapters"][0]
         assert ch["display"]["icon16x16"] == "yoto:#icon-123"
         assert ch["tracks"][0]["display"]["icon16x16"] == "yoto:#icon-123"
+
+
+class TestAudioContentType:
+    def test_mp3(self):
+        assert _audio_content_type(Path("song.mp3")) == "audio/mpeg"
+
+    def test_m4a(self):
+        assert _audio_content_type(Path("song.m4a")) in {"audio/mp4", "audio/x-m4a"}
 
 
 class TestYotoClientRequest:
